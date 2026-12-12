@@ -40,6 +40,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
     private readonly _data: {
       config?: IframeCardConfig;
       isIngress?: boolean;
+      slug?: string;
     } = {};
 
     public static getStubConfig(): IframeCardConfig {
@@ -50,7 +51,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
 
     public connectedCallback() {
       if (this._data.isIngress) {
-        ingressSession.init(this.hass!);
+        ingressSession.init(this.hass!, this._data.slug);
       }
       super.connectedCallback();
     }
@@ -96,7 +97,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
       })();
       // get addon slug and real url
       const isIngress = await this._fixConfig(hass, config);
-      if (isIngress && !(await ingressSession.init(hass))) {
+      if (isIngress && !(await ingressSession.init(hass, this._data.slug))) {
         throw new Error(`Unable to create an Ingress session`);
       }
       if (this._data.isIngress) {
@@ -116,6 +117,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
     }
 
     private async _fixConfig(hass: HomeAssistant, config: IframeCardConfig): Promise<boolean> {
+      delete this._data.slug;
       if (/^((\w+:)?\/\/[^/]+)?\/api\/hassio_ingress\/[^/]+/.test(config.url)) {
         // All ingresses share the same session, so treat the url as ingress if it match
         return true;
@@ -123,6 +125,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
       const match = config.url.match(/^([\w-]+)(?:$|\/)(.*)/);
       if (!match) return false;
       const [, slug, url] = match;
+      this._data.slug = slug;
       const addon = await fetchHassioAddonInfo(hass, slug);
       if (!addon) {
         throw new Error(`Unable to fetch add-on info of '${slug}'`);
