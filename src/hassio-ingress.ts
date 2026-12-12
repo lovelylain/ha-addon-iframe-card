@@ -5,10 +5,22 @@ interface HassioAddonDetails {
   ingress_url: string | null;
 }
 
+// Home Assistant 2026.12 made the generic `supervisor/api` websocket command
+// admin-only (home-assistant/core#188782). Non-admin users have to use the
+// dedicated `supervisor/ingress/*` commands (home-assistant/core#184773,
+// available since 2026.11). Older versions only know `supervisor/api`, so we
+// fall back to it when the dedicated command is unknown.
+const isUnknownCommand = (err: any): boolean => err?.code === "unknown_command";
+
 export const fetchHassioAddonInfo = async (
   hass: HomeAssistant,
   slug: string
 ): Promise<HassioAddonDetails | null> => {
+  try {
+    return await hass.callWS({ type: "supervisor/ingress/info", slug });
+  } catch (err) {
+    if (!isUnknownCommand(err)) return null;
+  }
   let addon: HassioAddonDetails | null = null;
   try {
     addon = await hass.callWS({
@@ -27,7 +39,18 @@ const setIngressCookie = (session: string): string => {
   return session;
 };
 
-const createHassioSession = async (hass: HomeAssistant): Promise<string> => {
+const createHassioSession = async (hass: HomeAssistant, slug?: string): Promise<string> => {
+  if (slug) {
+    try {
+      const resp: { session: string } = await hass.callWS({
+        type: "supervisor/ingress/session",
+        slug,
+      });
+      return setIngressCookie(resp.session);
+    } catch (err) {
+      if (!isUnknownCommand(err)) throw err;
+    }
+  }
   const resp: { session: string } = await hass.callWS({
     type: "supervisor/api",
     endpoint: "/ingress/session",
@@ -37,12 +60,17 @@ const createHassioSession = async (hass: HomeAssistant): Promise<string> => {
 };
 
 const validateHassioSession = async (hass: HomeAssistant, session: string) => {
-  await hass.callWS({
-    type: "supervisor/api",
-    endpoint: "/ingress/validate_session",
-    method: "post",
-    data: { session },
-  });
+  try {
+    await hass.callWS({ type: "supervisor/ingress/validate_session", session });
+  } catch (err) {
+    if (!isUnknownCommand(err)) throw err;
+    await hass.callWS({
+      type: "supervisor/api",
+      endpoint: "/ingress/validate_session",
+      method: "post",
+      data: { session },
+    });
+  }
   setIngressCookie(session);
 };
 
@@ -52,7 +80,7 @@ declare global {
     __ingressSession: {
       session: string;
       refCount: number;
-      init(hass: HomeAssistant): Promise<boolean>;
+      init(hass: HomeAssistant, slug?: string): Promise<boolean>;
       fini(): void;
     };
   }
@@ -64,6 +92,7 @@ if (!ingressSession) {
     session: string;
     refCount: number;
     hass?: HomeAssistant;
+    slug?: string;
     timer?: number;
     finiTimer?: number;
   } => ({
@@ -81,12 +110,15 @@ if (!ingressSession) {
       return state.refCount;
     },
 
-    async init(hass: HomeAssistant): Promise<boolean> {
+    async init(hass: HomeAssistant, slug?: string): Promise<boolean> {
       if (!hass) return false;
       state.hass = hass;
+      // All ingresses share one session; any add-on the user may open will do
+      // to create it with the dedicated command.
+      if (slug && !state.slug) state.slug = slug;
       if (state.timer === undefined) {
         try {
-          state.session = await createHassioSession(hass);
+          state.session = await createHassioSession(hass, state.slug);
         } catch (err) {
           return false;
         }
@@ -96,7 +128,7 @@ if (!ingressSession) {
             try {
               await validateHassioSession(hass, state.session);
             } catch (err) {
-              state.session = await createHassioSession(hass);
+              state.session = await createHassioSession(hass, state.slug);
             }
           }, 60000);
           state.refCount = 0;
