@@ -1,4 +1,5 @@
 import {
+  Connection,
   LovelaceCardConfig,
   LovelaceCard,
   loadCardHelpers,
@@ -42,6 +43,10 @@ interface HuiIframeCardClass extends HuiIframeCard {
       isIngress?: boolean;
       slug?: string;
     } = {};
+    private _connection?: Connection;
+    private readonly _onReconnect = () => {
+      this._reloadAfterReconnect();
+    };
 
     public static getStubConfig(): IframeCardConfig {
       const config = super.getStubConfig();
@@ -54,9 +59,11 @@ interface HuiIframeCardClass extends HuiIframeCard {
         ingressSession.init(this.hass!, this._data.slug);
       }
       super.connectedCallback();
+      this._watchConnection();
     }
 
     public disconnectedCallback() {
+      this._unwatchConnection();
       super.disconnectedCallback();
       if (this._data.isIngress) {
         ingressSession.fini();
@@ -65,6 +72,7 @@ interface HuiIframeCardClass extends HuiIframeCard {
 
     set hass(hass: HomeAssistant) {
       super.hass = hass;
+      this._watchConnection();
       if (this._data.config && this._data.config.type !== BASE_IFRAME_TYPE) {
         this._setConfig(hass, this._data.config);
       }
@@ -114,6 +122,36 @@ interface HuiIframeCardClass extends HuiIframeCard {
       await this._fixAppShow(hass, config.url);
       // update iframe card
       super.setConfig(config);
+    }
+
+    private _watchConnection() {
+      const connection = this.isConnected ? this.hass?.connection : undefined;
+      if (connection === this._connection) return;
+      this._unwatchConnection();
+      if (connection) {
+        connection.addEventListener("ready", this._onReconnect);
+        this._connection = connection;
+      }
+    }
+
+    private _unwatchConnection() {
+      this._connection?.removeEventListener("ready", this._onReconnect);
+      delete this._connection;
+    }
+
+    // The websocket fires "ready" when it reconnects, e.g. after a Home
+    // Assistant restart. A connection the add-on page had through the ingress
+    // proxy is gone by then, and many add-on frontends (Music Assistant among
+    // them) stay blank instead of recovering. Reload the page.
+    private async _reloadAfterReconnect() {
+      if (!this._data.isIngress) return;
+      if (typeof ingressSession.refresh === "function") {
+        await ingressSession.refresh();
+      }
+      const iframe = (this.shadowRoot || this).querySelector("iframe");
+      if (iframe?.src) {
+        iframe.src = iframe.src;
+      }
     }
 
     private async _fixConfig(hass: HomeAssistant, config: IframeCardConfig): Promise<boolean> {
