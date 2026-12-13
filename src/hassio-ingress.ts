@@ -81,6 +81,7 @@ declare global {
       session: string;
       refCount: number;
       init(hass: HomeAssistant, slug?: string): Promise<boolean>;
+      refresh(): Promise<boolean>;
       fini(): void;
     };
   }
@@ -135,6 +136,23 @@ if (!ingressSession) {
         }
       }
       ++state.refCount;
+      return true;
+    },
+
+    // Check the session right away, and replace it when it is no longer
+    // valid, instead of waiting for the next keep-alive.
+    async refresh(): Promise<boolean> {
+      const hass = state.hass;
+      if (state.timer === undefined || !hass) return false;
+      try {
+        await validateHassioSession(hass, state.session);
+      } catch (err) {
+        try {
+          state.session = await createHassioSession(hass, state.slug);
+        } catch (err) {
+          return false;
+        }
+      }
       return true;
     },
 

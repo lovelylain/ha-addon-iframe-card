@@ -1,5 +1,11 @@
+export interface Connection {
+  addEventListener(eventType: "ready", callback: () => void): void;
+  removeEventListener(eventType: "ready", callback: () => void): void;
+}
+
 export interface HomeAssistant {
   callWS<T>(msg: Record<string, any>): Promise<T>;
+  connection?: Connection;
 }
 
 export interface LovelaceCardConfig {
